@@ -1,0 +1,25 @@
+name: Publish to npm
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # npm trusted publishing (OIDC): no token stored anywhere
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: npm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - run: npm install -g npm@latest # trusted and staged publishing need a current npm
+      - run: npm ci
+      # Staged: the version waits on npmjs.com until an owner approves it with 2FA.
+      - run: npm stage publish . --access public # prepublishOnly runs typecheck, tests and build

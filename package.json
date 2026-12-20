@@ -1,0 +1,51 @@
+{
+  "name": "@mapsocket/mcp",
+  "version": "0.1.3",
+  "mcpName": "com.mapsocket/mapsocket",
+  "description": "MCP server for MapSocket: geofences, tracking, trips, events, places, beacons and tiles for AI assistants.",
+  "license": "MIT",
+  "homepage": "https://mapsocket.com/services/mcp/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mapsocket/mcp.git"
+  },
+  "bugs": "https://github.com/mapsocket/mcp/issues",
+  "type": "module",
+  "bin": {
+    "mapsocket-mcp": "./dist/index.js"
+  },
+  "main": "./dist/index.js",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --experimental-strip-types test/*.test.ts",
+    "start": "node dist/index.js",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.5",
+    "typescript": "^5.7.3"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "mapsocket",
+    "geofencing",
+    "postgis",
+    "vector-tiles"
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.mapsocket/mapsocket",
+  "title": "MapSocket",
+  "description": "Geofences, location checks, trips, events, places and elevation for one MapSocket project.",
+  "version": "0.1.3",
+  "repository": { "url": "https://github.com/mapsocket/mcp", "source": "github" },
+  "websiteUrl": "https://mapsocket.com/services/mcp/",
+  "remotes": [{ "type": "streamable-http", "url": "https://mcp.mapsocket.com/mcp" }],
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@mapsocket/mcp",
+      "version": "0.1.3",
+      "transport": { "type": "stdio" },
+      "environmentVariables": [
+        { "name": "MAPSOCKET_API_KEY", "description": "MapSocket project API key (sk_… or pk_…)", "isRequired": true, "isSecret": true },
+        { "name": "MAPSOCKET_READ_ONLY", "description": "\"true\" leaves out every tool that changes data", "isRequired": false }
+      ]
+    }
+  ]
+}
