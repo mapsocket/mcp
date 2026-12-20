@@ -12,7 +12,7 @@
   "bugs": "https://github.com/mapsocket/mcp/issues",
   "type": "module",
   "bin": {
-    "mapsocket-mcp": "./dist/index.js"
+    "mapsocket-mcp": "dist/index.js"
   },
   "main": "./dist/index.js",
   "files": [
