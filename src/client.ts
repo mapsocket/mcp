@@ -79,6 +79,14 @@ export class MapSocketClient {
   }
 }
 
+/**
+ * One escaped path segment. `.` and `..` are refused: URLs resolve them, escaped (`%2E%2E`) or not, so
+ * `/v1/geofences/store/..` would be sent as `/v1/geofences/`, another endpoint.
+ */
+export function seg(value: string): string {
+  if (value === "." || value === "..") throw new Error(`"${value}" can't be used as an id here: URLs read it as a path step`);
+  return encodeURIComponent(value);
+}
+
 /** `/v1/geofences/{tag}/{externalId}` with both parts escaped. */
-export const geofencePath = (tag: string, externalId: string, suffix = "") =>
-  `/v1/geofences/${encodeURIComponent(tag)}/${encodeURIComponent(externalId)}${suffix}`;
+export const geofencePath = (tag: string, externalId: string, suffix = "") => `/v1/geofences/${seg(tag)}/${seg(externalId)}${suffix}`;

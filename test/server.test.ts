@@ -98,6 +98,40 @@ describe("requests", () => {
     assert.equal(calls[0]!.url.pathname, "/v1/geofences/store/a%2Fb%20c");
   });
 
+  test(". and .. are refused as ids before any request: URLs would resolve them into another endpoint", async () => {
+    const { call, calls } = await connect("sk_live_x");
+    const cases: [string, Record<string, unknown>][] = [];
+    for (const dot of [".", ".."]) {
+      cases.push(
+        ["get_geofence", { tag: "store", externalId: dot }],
+        ["get_geofence", { tag: dot, externalId: "1" }],
+        ["delete_geofence", { tag: "store", externalId: dot }],
+        ["check_geofence", { tag: dot, externalId: "1", latitude: 0, longitude: 0 }],
+        ["list_geofence_users", { tag: "store", externalId: dot }],
+        ["get_user", { userId: dot }],
+        ["delete_user", { userId: dot }],
+        ["get_event", { id: dot }],
+        ["delete_event", { id: dot }],
+        ["verify_event", { id: dot, verification: "accepted" }],
+        ["get_trip", { id: dot }],
+        ["update_trip", { id: dot, status: "completed" }],
+        ["delete_trip", { id: dot }],
+        ["delete_place", { id: dot }],
+        ["delete_beacon", { tag: "door", externalId: dot }],
+      );
+    }
+    for (const [name, args] of cases) {
+      const r = await call(name, args);
+      assert.ok(r.isError, `${name} ${JSON.stringify(args)}`);
+      assert.match(r.text, /can't be used as an id here/, name);
+    }
+    assert.equal(calls.length, 0);
+    await call("get_geofence", { tag: "store", externalId: "..x" });
+    assert.equal(calls[0]!.url.pathname, "/v1/geofences/store/..x", "dots inside an id are fine");
+    await call("get_tilejson", { projectPath: "acme", sourceName: ".." });
+    assert.equal(calls[1]!.url.pathname, "/t/acme/...json", "a source name is followed by .json, so it's never a path step");
+  });
+
   test("list filters become query parameters, arrays comma-joined, metadata as metadata[key]", async () => {
     const { call, calls } = await connect("sk_live_x");
     await call("list_geofences", { tag: "store", metadata: { region: "west" }, limit: 5 });
@@ -106,6 +140,17 @@ describe("requests", () => {
     assert.equal(calls[0]!.url.searchParams.get("limit"), "5");
     assert.equal(calls[1]!.url.searchParams.get("status"), "started,approaching");
     assert.equal(calls[1]!.url.searchParams.get("delayed"), "true");
+  });
+
+  test("a nearby search needs a radius, and its result says which one was used", async () => {
+    const { call, calls } = await connect("sk_live_x", { respond: () => ({ body: { geofences: [] } }) });
+    const at = { latitude: 39.769, longitude: -104.979 };
+    for (const name of ["search_geofences", "search_places", "search_users"]) assert.ok((await call(name, at)).isError, name);
+    assert.equal(calls.length, 0);
+    const r = await call("search_geofences", { ...at, radius: 2000, tags: ["store", "depot"] });
+    assert.deepEqual(JSON.parse(r.text), { radius: 2000, geofences: [] });
+    assert.deepEqual(Object.fromEntries(calls[0]!.url.searchParams), { near: "39.769,-104.979", radius: "2000", tags: "store,depot" });
+    assert.ok((await call("search_geofences", { ...at, radius: 50_001 })).isError, "the API allows 50 km at most");
   });
 
   test("elevation joins locations with |", async () => {
@@ -142,6 +187,50 @@ describe("requests", () => {
     assert.equal((await call("import_geofences", {})).isError, true);
     await call("import_geofences", { csv: "type,tag,externalId,coordinates,radius\ncircle,s,1,\"35,139\",100" });
     assert.ok((calls[0]!.body as { csv: string }).csv.startsWith("type,tag"));
+  });
+
+  test("dataset tools: one feature or a page, batches of upserts and deletes", async () => {
+    const { call, calls } = await connect("sk_live_x");
+    await call("list_datasets", {});
+    await call("get_features", { dataset: "stores", bbox: [2, 48, 5, 49], limit: 10, cursor: "1" });
+    await call("get_features", { dataset: "stores", id: "a/b" });
+    await call("get_features", { dataset: "stores", id: 17 });
+    const feature = { type: "Feature", id: "store-17", geometry: { type: "Point", coordinates: [2.35, 48.86] }, properties: { status: "open" } };
+    await call("upsert_features", { dataset: "stores", features: [feature] });
+    await call("delete_features", { dataset: "stores", ids: ["store-9", 4] });
+    assert.deepEqual(
+      calls.map((c) => `${c.method} ${c.url.pathname}`),
+      [
+        "GET /v1/datasets",
+        "GET /v1/datasets/stores/features",
+        "GET /v1/datasets/stores/features/a%2Fb",
+        "GET /v1/datasets/stores/features/17",
+        "POST /v1/datasets/stores/features",
+        "POST /v1/datasets/stores/features",
+      ],
+    );
+    assert.deepEqual(Object.fromEntries(calls[1]!.url.searchParams), { bbox: "2,48,5,49", limit: "10", cursor: "1" });
+    assert.deepEqual(calls[4]!.body, { upsert: [feature] });
+    assert.deepEqual(calls[5]!.body, { delete: ["store-9", 4] });
+  });
+
+  test("dataset tools check names, ids and batch sizes before any request", async () => {
+    const { call, calls } = await connect("sk_live_x");
+    const point = (id: unknown) => ({ type: "Feature", id, geometry: { type: "Point", coordinates: [0, 0] } });
+    assert.ok((await call("get_features", { dataset: "Bad Name" })).isError);
+    assert.ok((await call("get_features", { dataset: "stores", bbox: [200, 0, 1, 1] })).isError);
+    assert.ok((await call("upsert_features", { dataset: "stores", features: [point("..")] })).isError);
+    assert.ok((await call("upsert_features", { dataset: "stores", features: [{ ...point("a"), id: undefined }] })).isError, "an id is required");
+    assert.ok((await call("delete_features", { dataset: "stores", ids: Array.from({ length: 1001 }, (_, i) => i) })).isError);
+    assert.equal(calls.length, 0);
+  });
+
+  test("dataset tools need a secret key, and the writes are hidden in read-only mode", async () => {
+    const pk = (await (await connect("pk_live_x")).client.listTools()).tools.map((t) => t.name);
+    assert.ok(!pk.some((n) => n.includes("dataset") || n.includes("features")));
+    const ro = (await (await connect("sk_live_x", { readOnly: true })).client.listTools()).tools.map((t) => t.name);
+    assert.ok(ro.includes("list_datasets") && ro.includes("get_features"));
+    assert.ok(!ro.includes("upsert_features") && !ro.includes("delete_features"));
   });
 });
 
