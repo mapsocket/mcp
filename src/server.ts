@@ -4,7 +4,7 @@ import type { jsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/t
 import { ApiError, MapSocketClient } from "./client.ts";
 import { type ToolDef, availableTools } from "./tools.ts";
 
-export const VERSION = "0.1.3";
+export const VERSION = "0.2.0";
 
 export interface ServerOptions {
   client: MapSocketClient;
@@ -39,7 +39,8 @@ export function createServer({ client, readOnly = false, toolset, jsonSchemaVali
         "MapSocket geofencing and location API for one project (the one the API key belongs to). " +
         "Coordinates are WGS84; tool arguments take latitude and longitude separately, while GeoJSON geometry uses [longitude, latitude]. " +
         "Geofences are identified by tag + externalId. Stateless lookups (get_location_context, check_points, check_geofence, search_*) never create users or events; " +
-        "track_location, create_trip and update_trip do, and they send the project's webhooks.",
+        "track_location, create_trip and update_trip do, and they send the project's webhooks. " +
+        "Hosted datasets hold the project's own features: list_datasets and get_features read them, upsert_features and delete_features change them, and their tiles follow.",
       jsonSchemaValidator,
     },
   );

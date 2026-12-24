@@ -79,9 +79,9 @@ overwrite, cancel, block or delete, or send webhooks), so clients can ask before
 |---|---|
 | any key, read-only | `get_location_context`, `check_points`, `check_geofence`, `search_geofences`, `search_places`, `get_elevation`, `get_tilejson` |
 | any key, writes | `track_location`, `create_trip`, `update_trip`: these create users and events and send the project's webhooks |
-| secret key, read-only | `list_geofences`, `get_geofence`, `list_geofence_users`, `list_users`, `search_users`, `get_user`, `list_events`, `get_event`, `list_trips`, `get_trip`, `list_places`, `list_beacons` |
-| secret key, writes | `upsert_geofence`, `import_geofences`, `verify_event`, `upsert_place`, `upsert_beacon`, `block_users`, `unblock_users` |
-| secret key, deletes | `delete_geofence`, `delete_user`, `delete_event`, `delete_trip`, `delete_place`, `delete_beacon` |
+| secret key, read-only | `list_geofences`, `get_geofence`, `list_geofence_users`, `list_users`, `search_users`, `get_user`, `list_events`, `get_event`, `list_trips`, `get_trip`, `list_places`, `list_beacons`, `list_datasets`, `get_features` |
+| secret key, writes | `upsert_geofence`, `import_geofences`, `verify_event`, `upsert_place`, `upsert_beacon`, `upsert_features`, `block_users`, `unblock_users` |
+| secret key, deletes | `delete_geofence`, `delete_user`, `delete_event`, `delete_trip`, `delete_place`, `delete_beacon`, `delete_features` |
 
 With a publishable key, only that key's tools are listed. In read-only mode, only the read-only rows are.
 
@@ -90,6 +90,7 @@ Some things to ask:
 - "Which of these 50 delivery addresses are inside a service-area geofence?"
 - "Who entered the depot geofences yesterday?"
 - "Import this GeoJSON as geofences tagged park."
+- "Mark stores 12 and 17 closed in the stores dataset."
 
 ## Development
 

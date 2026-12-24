@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import { type MapSocketClient, geofencePath } from "./client.ts";
+import { type MapSocketClient, geofencePath, seg } from "./client.ts";
 
 /* ---------------- shared argument schemas ---------------- */
 
@@ -13,7 +13,13 @@ const externalTaskId = z.string().min(1).max(128).describe("Your own task id; ea
 const userId = z.string().min(1).max(128).describe("Your id for the tracked user or device");
 const limit = (max: number, def: number) => z.number().int().min(1).max(max).optional().describe(`Max results (default ${def}, max ${max})`);
 const isoTime = z.string().datetime({ offset: true });
-const radius = (max: number) => z.number().min(1).max(max).optional().describe(`Search radius in meters (default 1000, max ${max})`);
+// Required: with a silent default, an assistant that leaves it out reports a 1 km search as the distance it was asked for.
+const radius = (max: number) => z.number().min(1).max(max).describe(`Search radius in meters, so 2 km is 2000 (max ${max}). If the user gave no distance, use 1000`);
+/** A nearby search: the result says which radius was searched. */
+const searchNear = async (api: MapSocketClient, path: string, { latitude, longitude, radius, ...query }: any) => ({
+  radius,
+  ...((await api.request("GET", path, { query: { near: coordinates(latitude, longitude), radius, ...query } })) as object),
+});
 const travelMode = z.enum(["foot", "bike", "car", "truck", "motorbike"]);
 const metadata = z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).describe("Up to 16 keys with string, number or boolean values");
 const point = z.object({ type: z.literal("Point"), coordinates: z.tuple([z.number(), z.number()]).describe("[longitude, latitude]") });
@@ -28,6 +34,13 @@ const operatingHours = z
   );
 
 const coordinates = (lat: number, lng: number) => `${lat},${lng}`;
+
+// Hosted datasets (apps/api/src/datasets): names as the API checks them, ids as `new_external_id` accepts them.
+const dataset = z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/).describe("Dataset name: lowercase letters, digits and _");
+const featureId = z
+  .union([z.string().min(1).max(128).refine((v) => v !== "." && v !== "..", "not . or .."), z.number().int()])
+  .describe("Your id for the feature, unique in the dataset: a string of 1 to 128 characters, or an integer");
+const featuresPath = (name: string, suffix = "") => `/v1/datasets/${seg(name)}/features${suffix}`;
 
 /* ---------------- tool definitions ---------------- */
 
@@ -97,17 +110,14 @@ export const tools: ToolDef[] = [
     access: "publishable",
     writes: false,
     annotations: read,
-    input: { latitude, longitude, radius: radius(100_000), tags: z.array(tag).optional().describe("Only these tags"), limit: limit(1000, 50) },
-    run: (api, a) =>
-      api.request("GET", "/v1/search/geofences", {
-        query: { near: coordinates(a.latitude, a.longitude), radius: a.radius, tags: a.tags, limit: a.limit },
-      }),
+    input: { latitude, longitude, radius: radius(50_000), tags: z.array(tag).optional().describe("Only these tags"), limit: limit(100, 50) },
+    run: (api, a) => searchNear(api, "/v1/search/geofences", a),
   },
   {
     name: "search_places",
     title: "Find places near a point",
     description:
-      "Points of interest (OpenStreetMap plus this project's own places) within a radius, nearest first. Filter by chain slugs (e.g. starbucks) or categories (e.g. food-beverage, shop, airport).",
+      "Points of interest within a radius, nearest first: this project's own places, plus OpenStreetMap places in areas that have been loaded in the MapSocket dashboard. An empty result can mean the area isn't loaded. Filter by chain slugs (e.g. starbucks) or categories (e.g. food-beverage, shop, airport).",
     access: "publishable",
     writes: false,
     annotations: read,
@@ -119,10 +129,7 @@ export const tools: ToolDef[] = [
       categories: z.array(z.string()).optional(),
       limit: limit(100, 10),
     },
-    run: (api, a) =>
-      api.request("GET", "/v1/search/places", {
-        query: { near: coordinates(a.latitude, a.longitude), radius: a.radius, chains: a.chains, categories: a.categories, limit: a.limit },
-      }),
+    run: (api, a) => searchNear(api, "/v1/search/places", a),
   },
   {
     name: "get_elevation",
@@ -154,7 +161,8 @@ export const tools: ToolDef[] = [
       sourceName: z.string().min(1).describe("The tile source's name"),
     },
     run: (api, a) =>
-      api.request("GET", `/t/${(a.projectPath as string).split("/").map(encodeURIComponent).join("/")}/${encodeURIComponent(a.sourceName)}.json`),
+      // The name is followed by ".json", so even "." or ".." can't become a path step.
+      api.request("GET", `/t/${(a.projectPath as string).split("/").map(seg).join("/")}/${encodeURIComponent(a.sourceName)}.json`),
   },
 
   /* ---- tracking and trips (publishable key, but they write) ---- */
@@ -221,7 +229,7 @@ export const tools: ToolDef[] = [
       scheduledArrivalAt: isoTime.nullable().optional(),
       metadata: z.record(z.string(), z.unknown()).optional(),
     },
-    run: (api, { id, ...body }) => api.request("PATCH", `/v1/trips/${encodeURIComponent(id)}`, { body }),
+    run: (api, { id, ...body }) => api.request("PATCH", `/v1/trips/${seg(id)}`, { body }),
   },
 
   /* ---- geofences (secret key) ---- */
@@ -364,11 +372,8 @@ export const tools: ToolDef[] = [
     access: "secret",
     writes: false,
     annotations: read,
-    input: { latitude, longitude, radius: radius(100_000), updatedAfter: isoTime.optional(), limit: limit(1000, 50) },
-    run: (api, a) =>
-      api.request("GET", "/v1/search/users", {
-        query: { near: coordinates(a.latitude, a.longitude), radius: a.radius, updatedAfter: a.updatedAfter, limit: a.limit },
-      }),
+    input: { latitude, longitude, radius: radius(50_000), updatedAfter: isoTime.optional(), limit: limit(100, 50) },
+    run: (api, a) => searchNear(api, "/v1/search/users", a),
   },
   {
     name: "get_user",
@@ -378,7 +383,7 @@ export const tools: ToolDef[] = [
     writes: false,
     annotations: read,
     input: { userId },
-    run: (api, a) => api.request("GET", `/v1/users/${encodeURIComponent(a.userId)}`),
+    run: (api, a) => api.request("GET", `/v1/users/${seg(a.userId)}`),
   },
   {
     name: "delete_user",
@@ -388,7 +393,7 @@ export const tools: ToolDef[] = [
     writes: true,
     annotations: idempotentWrite,
     input: { userId },
-    run: async (api, a) => (await api.request("DELETE", `/v1/users/${encodeURIComponent(a.userId)}`)) ?? { deleted: true },
+    run: async (api, a) => (await api.request("DELETE", `/v1/users/${seg(a.userId)}`)) ?? { deleted: true },
   },
 
   /* ---- events ---- */
@@ -423,7 +428,7 @@ export const tools: ToolDef[] = [
     writes: false,
     annotations: read,
     input: { id: z.string().min(1) },
-    run: (api, a) => api.request("GET", `/v1/events/${encodeURIComponent(a.id)}`),
+    run: (api, a) => api.request("GET", `/v1/events/${seg(a.id)}`),
   },
   {
     name: "verify_event",
@@ -433,7 +438,7 @@ export const tools: ToolDef[] = [
     writes: true,
     annotations: idempotentWrite,
     input: { id: z.string().min(1), verification: z.enum(["accepted", "rejected", "unverified"]) },
-    run: (api, a) => api.request("POST", `/v1/events/${encodeURIComponent(a.id)}/verification`, { body: { verification: a.verification } }),
+    run: (api, a) => api.request("POST", `/v1/events/${seg(a.id)}/verification`, { body: { verification: a.verification } }),
   },
   {
     name: "delete_event",
@@ -443,7 +448,7 @@ export const tools: ToolDef[] = [
     writes: true,
     annotations: idempotentWrite,
     input: { id: z.string().min(1) },
-    run: async (api, a) => (await api.request("DELETE", `/v1/events/${encodeURIComponent(a.id)}`)) ?? { deleted: true },
+    run: async (api, a) => (await api.request("DELETE", `/v1/events/${seg(a.id)}`)) ?? { deleted: true },
   },
 
   /* ---- trips ---- */
@@ -477,7 +482,7 @@ export const tools: ToolDef[] = [
     writes: false,
     annotations: read,
     input: { id: z.string().min(1).describe("Trip id or externalId") },
-    run: (api, a) => api.request("GET", `/v1/trips/${encodeURIComponent(a.id)}`),
+    run: (api, a) => api.request("GET", `/v1/trips/${seg(a.id)}`),
   },
   {
     name: "delete_trip",
@@ -487,7 +492,7 @@ export const tools: ToolDef[] = [
     writes: true,
     annotations: idempotentWrite,
     input: { id: z.string().min(1).describe("Trip id or externalId") },
-    run: async (api, a) => (await api.request("DELETE", `/v1/trips/${encodeURIComponent(a.id)}`)) ?? { deleted: true },
+    run: async (api, a) => (await api.request("DELETE", `/v1/trips/${seg(a.id)}`)) ?? { deleted: true },
   },
 
   /* ---- places ---- */
@@ -526,7 +531,7 @@ export const tools: ToolDef[] = [
     writes: true,
     annotations: idempotentWrite,
     input: { id: z.string().min(1).describe("Place id or externalId") },
-    run: async (api, a) => (await api.request("DELETE", `/v1/places/${encodeURIComponent(a.id)}`)) ?? { deleted: true },
+    run: async (api, a) => (await api.request("DELETE", `/v1/places/${seg(a.id)}`)) ?? { deleted: true },
   },
 
   /* ---- beacons ---- */
@@ -572,7 +577,80 @@ export const tools: ToolDef[] = [
     annotations: idempotentWrite,
     input: { tag, externalId },
     run: async (api, a) =>
-      (await api.request("DELETE", `/v1/beacons/${encodeURIComponent(a.tag)}/${encodeURIComponent(a.externalId)}`)) ?? { deleted: true },
+      (await api.request("DELETE", `/v1/beacons/${seg(a.tag)}/${seg(a.externalId)}`)) ?? { deleted: true },
+  },
+
+  /* ---- hosted datasets ---- */
+  {
+    name: "list_datasets",
+    title: "List hosted datasets",
+    description:
+      "The project's hosted datasets: name, geometry type, typed columns, feature count, size and bounds. Tilesets made from them in the dashboard serve live vector tiles.",
+    access: "secret",
+    writes: false,
+    annotations: read,
+    input: {},
+    run: (api) => api.request("GET", "/v1/datasets"),
+  },
+  {
+    name: "get_features",
+    title: "Read features from a dataset",
+    description:
+      "One feature by id, or a page of a dataset's features as a GeoJSON FeatureCollection, optionally only those whose bounding box overlaps a bbox. Pass the result's nextCursor as cursor for the next page; it's null on the last one.",
+    access: "secret",
+    writes: false,
+    annotations: read,
+    input: {
+      dataset,
+      id: featureId.optional().describe("Just this feature"),
+      bbox: z
+        .tuple([longitude, latitude, longitude, latitude])
+        .optional()
+        .describe("[west, south, east, north] in degrees, west ≤ east and south ≤ north"),
+      limit: limit(1000, 100),
+      cursor: z.string().max(64).optional().describe("nextCursor from the previous page"),
+    },
+    run: (api, { dataset, id, bbox, limit, cursor }) =>
+      id !== undefined
+        ? api.request("GET", featuresPath(dataset, `/${seg(String(id))}`))
+        : api.request("GET", featuresPath(dataset), { query: { bbox, limit, cursor } }),
+  },
+  {
+    name: "upsert_features",
+    title: "Add or replace features in a dataset",
+    description:
+      "Write up to 1000 GeoJSON features in one transaction: a feature whose id is in the dataset is replaced (properties it leaves out become null), one that isn't is added. " +
+      "Properties must be the dataset's columns, with matching types (see list_datasets). Each feature counts as one feature write; the tiles that show it update.",
+    access: "secret",
+    writes: true,
+    annotations: idempotentWrite,
+    input: {
+      dataset,
+      features: z
+        .array(
+          z.object({
+            type: z.literal("Feature"),
+            id: featureId,
+            geometry: z
+              .object({ type: z.string(), coordinates: z.array(z.any()) })
+              .describe("GeoJSON geometry in WGS84, [longitude, latitude] order, of the dataset's geometry type"),
+            properties: z.record(z.string(), z.any()).nullable().optional().describe("Values for the dataset's columns"),
+          }),
+        )
+        .min(1)
+        .max(1000),
+    },
+    run: (api, a) => api.request("POST", featuresPath(a.dataset), { body: { upsert: a.features } }),
+  },
+  {
+    name: "delete_features",
+    title: "Delete features from a dataset",
+    description: "Permanently delete up to 1000 features by id, in one transaction. Ids that aren't in the dataset are skipped.",
+    access: "secret",
+    writes: true,
+    annotations: idempotentWrite,
+    input: { dataset, ids: z.array(featureId).min(1).max(1000) },
+    run: (api, a) => api.request("POST", featuresPath(a.dataset), { body: { delete: a.ids } }),
   },
 
   /* ---- fraud ---- */
