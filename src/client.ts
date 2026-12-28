@@ -46,9 +46,14 @@ export class MapSocketClient {
 
   /**
    * Calls the API and returns the parsed JSON body (or null for 204). The key goes in the Authorization header,
-   * never in the URL. Non-2xx responses throw ApiError with the API's `{ error: { code, message } }`.
+   * never in the URL. Non-2xx responses throw ApiError with the API's `{ error: { code, message } }`. With `maxBytes`, a
+   * body longer than that is cut off unread and throws `result_too_large`.
    */
-  async request(method: string, path: string, opts: { query?: Query; body?: unknown; contentType?: string } = {}): Promise<unknown> {
+  async request(
+    method: string,
+    path: string,
+    opts: { query?: Query; body?: unknown; contentType?: string; maxBytes?: number } = {},
+  ): Promise<unknown> {
     const headers: Record<string, string> = { Authorization: this.key, Accept: "application/json", "User-Agent": this.userAgent };
     let body: string | undefined;
     if (opts.body !== undefined) {
@@ -62,7 +67,7 @@ export class MapSocketClient {
       throw new ApiError(0, "network_error", `Couldn't reach ${this.baseUrl}: ${(e as Error).message}`);
     }
     if (res.status === 204) return null;
-    const text = await res.text();
+    const text = opts.maxBytes === undefined ? await res.text() : await readCapped(res, opts.maxBytes);
     let json: unknown = null;
     if (text) {
       try {
@@ -77,6 +82,31 @@ export class MapSocketClient {
     }
     return json;
   }
+}
+
+/** The body as text, unless it's longer than `max` bytes: then the download stops and `result_too_large` is thrown. */
+async function readCapped(res: Response, max: number): Promise<string> {
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      throw new ApiError(0, "result_too_large", `The result is over ${Math.round(max / 1_000_000)} MB, too much for one tool result.`);
+    }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) {
+    all.set(c, at);
+    at += c.byteLength;
+  }
+  return new TextDecoder().decode(all);
 }
 
 /**

@@ -3,11 +3,13 @@
 A [Model Context Protocol](https://modelcontextprotocol.io) server for [MapSocket](https://mapsocket.com). It
 lets an AI assistant (Claude, Cursor, VS Code and other MCP clients) work with one MapSocket project:
 - manage geofences
-- look up which geofences a point is in
-- track users and run trips
+- look up which geofences a point is in, and elevations along a path
+- track users and run trips, with stops
 - read events
 - manage places and beacons
-- block users
+- check locations for fraud, and block users
+- manage hosted datasets, their features and the tilesets made from them
+- edit and publish georeferenced maps
 
 It talks to the public API (`/v1` and `/t`) with a project API key.
 
@@ -77,13 +79,18 @@ overwrite, cancel, block or delete, or send webhooks), so clients can ask before
 
 | Key | Tools |
 |---|---|
-| any key, read-only | `get_location_context`, `check_points`, `check_geofence`, `search_geofences`, `search_places`, `get_elevation`, `get_tilejson` |
+| any key, read-only | `get_location_context`, `check_points`, `check_geofence`, `search_geofences`, `search_places`, `get_elevation`, `get_elevation_profile`, `get_tilejson` |
 | any key, writes | `track_location`, `create_trip`, `update_trip`: these create users and events and send the project's webhooks |
-| secret key, read-only | `list_geofences`, `get_geofence`, `list_geofence_users`, `list_users`, `search_users`, `get_user`, `list_events`, `get_event`, `list_trips`, `get_trip`, `list_places`, `list_beacons`, `list_datasets`, `get_features` |
-| secret key, writes | `upsert_geofence`, `import_geofences`, `verify_event`, `upsert_place`, `upsert_beacon`, `upsert_features`, `block_users`, `unblock_users` |
-| secret key, deletes | `delete_geofence`, `delete_user`, `delete_event`, `delete_trip`, `delete_place`, `delete_beacon`, `delete_features` |
+| secret key, read-only | `list_geofences`, `get_geofence`, `list_geofence_users`, `list_users`, `search_users`, `get_user`, `list_events`, `get_event`, `list_trips`, `get_trip`, `list_places`, `list_beacons`, `get_beacon`, `check_fraud`, `list_fraud_signals`, `get_fraud_user`, `list_datasets`, `get_features`, `export_dataset`, `get_dataset_imports`, `list_tilesets`, `list_georef_maps` |
+| secret key, writes | `upsert_geofence`, `import_geofences`, `refresh_isochrones`, `verify_event`, `skip_trip_stop`, `upsert_place`, `upsert_beacon`, `block_users`, `unblock_users`, `create_dataset`, `update_dataset`, `change_dataset_column`, `import_dataset_file`, `upsert_features`, `patch_features`, `create_tileset`, `update_tileset`, `deploy_tileset`, `update_georef_map`, `publish_georef_map` |
+| secret key, deletes | `delete_geofence`, `delete_user`, `delete_event`, `delete_trip`, `delete_place`, `delete_beacon`, `delete_dataset`, `delete_features`, `delete_tileset`, `delete_georef_map` |
 
-With a publishable key, only that key's tools are listed. In read-only mode, only the read-only rows are.
+With a publishable key, only that key's tools are listed, without the inputs only a secret key may send (`create_trip`'s
+`stops`, `externalProjectId` and `externalTaskId`; `track_location`'s `ip`). In read-only mode, only the read-only rows
+are. `check_fraud` stores nothing and sends no events, so it's read-only; it needs a paid plan.
+
+Georeferenced map images are uploaded in the dashboard or with `POST /v1/georef/maps` (a multipart file of up to
+200 MB), not through a tool.
 
 Some things to ask:
 - "Draw a 10-minute walking isochrone geofence around Shibuya station, tagged store."
@@ -91,6 +98,27 @@ Some things to ask:
 - "Who entered the depot geofences yesterday?"
 - "Import this GeoJSON as geofences tagged park."
 - "Mark stores 12 and 17 closed in the stores dataset."
+- "How many stores in the stores dataset are open, and which opened this year?"
+- "Make a tileset of the stores and depots datasets, with stores from zoom 10."
+
+## Changes
+
+### 0.3.0
+- New tools: `get_elevation_profile`, `refresh_isochrones`, `skip_trip_stop`, `get_beacon`, `check_fraud`,
+  `list_fraud_signals`, `get_fraud_user`; for hosted datasets `export_dataset`, `get_dataset_imports`, `create_dataset`,
+  `update_dataset` (including its own tiles), `delete_dataset`, `change_dataset_column`, `import_dataset_file` and
+  `patch_features`; for hosted tilesets `list_tilesets`, `create_tileset`, `update_tileset`, `deploy_tileset` and
+  `delete_tileset`; for georeferenced maps `list_georef_maps`, `update_georef_map`, `publish_georef_map` and
+  `delete_georef_map`.
+- `create_trip` takes `stops` (secret key). With a publishable key it no longer offers `externalProjectId` and
+  `externalTaskId`, which the API refuses from one.
+- `track_location` takes the device fields the API reads (`deviceOS`, `deviceMake`, `deviceModel`, `mocked`, `speed`,
+  `course`, `emulator`, `rooted`, `webdriver`, `timeZone`), `beacons`, and `ip` (secret key).
+- `get_features` takes `filter`, `properties` and `count`. `list_datasets` takes a `name` to read one dataset.
+- The directory version's ten tools (assistants.mapsocket.com) are unchanged.
+
+### 0.2.0
+- Hosted datasets: `list_datasets`, `get_features`, `upsert_features`, `delete_features`.
 
 ## Development
 
@@ -101,7 +129,7 @@ npm run build        # dist/index.js
 npx @modelcontextprotocol/inspector -e MAPSOCKET_API_KEY=sk_… node dist/index.js
 ```
 
-Tool definitions live in `src/tools.ts`, one entry per API endpoint. The API contract is the
+Tool definitions live in `src/tools.ts`, one entry per tool. The API contract is the
 [API reference](https://mapsocket.com/docs/api/).
 
 ## License
