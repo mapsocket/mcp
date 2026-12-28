@@ -9,6 +9,14 @@ import { tools } from "../src/tools.ts";
 
 type Call = { method: string; url: URL; headers: Record<string, string>; body: unknown };
 
+const parse = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+};
+
 /** A fake API: records requests and answers with `respond`. */
 function fakeApi(respond: (c: Call) => { status?: number; body?: unknown } = () => ({ body: { ok: true } })) {
   const calls: Call[] = [];
@@ -17,7 +25,7 @@ function fakeApi(respond: (c: Call) => { status?: number; body?: unknown } = () 
       method: init?.method ?? "GET",
       url: new URL(String(input)),
       headers: init?.headers as Record<string, string>,
-      body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+      body: typeof init?.body === "string" ? parse(init.body) : undefined,
     };
     calls.push(call);
     const r = respond(call);
@@ -46,6 +54,45 @@ describe("tool list", () => {
     const names = (await client.listTools()).tools.map((t) => t.name);
     assert.equal(names.length, tools.length);
     assert.equal(new Set(names).size, names.length, "names are unique");
+  });
+
+  test("which tools read and which write", async () => {
+    const reads = [
+      "get_location_context", "check_points", "check_geofence", "search_geofences", "search_places", "get_elevation",
+      "get_elevation_profile", "get_tilejson", "list_geofences", "get_geofence", "list_geofence_users", "list_users",
+      "search_users", "get_user", "list_events", "get_event", "list_trips", "get_trip", "list_places", "list_beacons",
+      "get_beacon", "list_datasets", "get_features", "export_dataset", "get_dataset_imports", "check_fraud",
+      "list_fraud_signals", "get_fraud_user", "list_tilesets", "list_georef_maps",
+    ];
+    const writes = [
+      "track_location", "create_trip", "update_trip", "upsert_geofence", "import_geofences", "delete_geofence",
+      "refresh_isochrones", "delete_user", "verify_event", "delete_event", "skip_trip_stop", "delete_trip", "upsert_place",
+      "delete_place", "upsert_beacon", "delete_beacon", "create_dataset", "update_dataset", "delete_dataset",
+      "change_dataset_column", "import_dataset_file", "upsert_features", "patch_features", "delete_features",
+      "block_users", "unblock_users", "create_tileset", "update_tileset", "deploy_tileset", "delete_tileset",
+      "update_georef_map", "publish_georef_map", "delete_georef_map",
+    ];
+    assert.deepEqual(tools.filter((t) => !t.writes).map((t) => t.name).sort(), [...reads].sort());
+    assert.deepEqual(tools.filter((t) => t.writes).map((t) => t.name).sort(), [...writes].sort());
+    const ro = new Set((await (await connect("sk_live_x", { readOnly: true })).client.listTools()).tools.map((t) => t.name));
+    assert.deepEqual([...ro].sort(), [...reads].sort(), "read-only mode lists every read and no write");
+  });
+
+  test("a publishable key doesn't see the inputs only a secret key may send", async () => {
+    const props = async (key: string, name: string) =>
+      Object.keys(((await (await connect(key)).client.listTools()).tools.find((t) => t.name === name)!.inputSchema.properties ?? {}) as object);
+    for (const [name, secretOnly] of [["create_trip", ["stops", "externalProjectId", "externalTaskId"]], ["track_location", ["ip"]]] as const) {
+      const pk = await props("pk_live_x", name);
+      const sk = await props("sk_live_x", name);
+      for (const k of secretOnly) {
+        assert.ok(!pk.includes(k), `${name}.${k} is hidden from a publishable key`);
+        assert.ok(sk.includes(k), `${name}.${k} is there for a secret key`);
+      }
+      assert.ok(pk.includes("userId"));
+    }
+    const { call, calls } = await connect("pk_live_x");
+    await call("create_trip", { externalId: "t1", userId: "u1", stops: [{ location: { type: "Point", coordinates: [0, 0] } }] });
+    assert.deepEqual(calls[0]!.body, { externalId: "t1", userId: "u1" }, "nor are they sent");
   });
 
   test("a publishable key gets only the tools it can call", async () => {
@@ -231,6 +278,229 @@ describe("requests", () => {
     const ro = (await (await connect("sk_live_x", { readOnly: true })).client.listTools()).tools.map((t) => t.name);
     assert.ok(ro.includes("list_datasets") && ro.includes("get_features"));
     assert.ok(!ro.includes("upsert_features") && !ro.includes("delete_features"));
+  });
+});
+
+describe("0.3.0 tools", () => {
+  const route = (c: Call) => `${c.method} ${c.url.pathname}${c.url.search}`;
+
+  test("elevation profile: a line becomes a GeoJSON LineString; one of line and polyline, at most one of samples and spacing", async () => {
+    const { call, calls } = await connect("pk_live_x");
+    await call("get_elevation_profile", { line: [[2.35, 48.86], [2.36, 48.87]], samples: 10, units: "ft" });
+    assert.deepEqual(calls[0]!.body, { samples: 10, units: "ft", line: { type: "LineString", coordinates: [[2.35, 48.86], [2.36, 48.87]] } });
+    assert.equal(route(calls[0]!), "POST /v1/elevation/profile");
+    await call("get_elevation_profile", { polyline: "_p~iF~ps|U_ulLnnqC", precision: 5, spacing: 50 });
+    assert.deepEqual(calls[1]!.body, { polyline: "_p~iF~ps|U_ulLnnqC", precision: 5, spacing: 50 });
+    assert.ok((await call("get_elevation_profile", {})).isError);
+    assert.ok((await call("get_elevation_profile", { polyline: "abc", line: [[0, 0], [1, 1]] })).isError);
+    assert.ok((await call("get_elevation_profile", { polyline: "abc", samples: 5, spacing: 5 })).isError);
+    assert.equal(calls.length, 2);
+  });
+
+  test("refresh_isochrones: one geofence with tag and externalId, else the bulk call", async () => {
+    const { call, calls } = await connect("sk_live_x");
+    await call("refresh_isochrones", { tag: "zone", externalId: "a/b" });
+    await call("refresh_isochrones", { tag: "zone", limit: 5, after: "0b6f5f5e-0000-4000-8000-000000000000" });
+    await call("refresh_isochrones", {});
+    assert.deepEqual(calls.map(route), ["POST /v1/geofences/zone/a%2Fb/refresh", "POST /v1/geofences/refresh-isochrones", "POST /v1/geofences/refresh-isochrones"]);
+    assert.equal(calls[0]!.body, undefined);
+    assert.deepEqual(calls[1]!.body, { tag: "zone", after: "0b6f5f5e-0000-4000-8000-000000000000", limit: 5 });
+    assert.deepEqual(calls[2]!.body, {});
+    assert.ok((await call("refresh_isochrones", { externalId: "a" })).isError, "externalId needs its tag");
+    assert.ok((await call("refresh_isochrones", { tag: "zone", externalId: "a", limit: 3 })).isError);
+    assert.equal(calls.length, 3);
+  });
+
+  test("trips: stops with a secret key, skipping a stop", async () => {
+    const { call, calls } = await connect("sk_live_x");
+    const stops = [{ geofenceTag: "store", geofenceExternalId: "1" }, { location: { type: "Point", coordinates: [2.35, 48.86] }, radius: 50 }];
+    await call("create_trip", { externalId: "t1", userId: "u1", stops, externalProjectId: "p", externalTaskId: "t" });
+    await call("skip_trip_stop", { id: "t1", index: 0 });
+    assert.deepEqual((calls[0]!.body as { stops: unknown }).stops, stops);
+    assert.equal(route(calls[1]!), "POST /v1/trips/t1/stops/0/skip");
+    assert.ok((await call("create_trip", { externalId: "t2", userId: "u1", stops: Array.from({ length: 26 }, () => stops[0]) })).isError, "25 stops at most");
+  });
+
+  test("track_location sends the device and fraud fields as given", async () => {
+    const { call, calls } = await connect("sk_live_x");
+    const fix = {
+      userId: "u1", latitude: 1, longitude: 2, ip: "203.0.113.9", timeZone: "Europe/Lisbon", mocked: false, speed: 3.5, course: 90,
+      deviceOS: "iOS 18", deviceMake: "Apple", deviceModel: "iPhone16,1", emulator: false, rooted: false, webdriver: false,
+      beacons: [{ type: "ibeacon", uuid: "f7826da6-4fa2-4e98-8024-bc5b71e0893e", major: 1, minor: "2" }, { type: "eddystone", uid: "abc", instance: "def" }],
+    };
+    await call("track_location", fix);
+    assert.deepEqual(calls[0]!.body, fix);
+    assert.ok((await call("track_location", { ...fix, beacons: [{ type: "other" }] })).isError);
+  });
+
+  test("beacons, fraud: paths and queries", async () => {
+    const { call, calls } = await connect("sk_live_x");
+    await call("get_beacon", { tag: "door", externalId: "a b" });
+    await call("check_fraud", { latitude: 1, longitude: 2, ip: "2001:db8::1" });
+    await call("list_fraud_signals", { userId: "u1", code: "fraud_ip_tor", since: "2026-12-01T00:00:00Z", limit: 20 });
+    await call("get_fraud_user", { userId: "u/1" });
+    assert.deepEqual(calls.map(route), [
+      "GET /v1/beacons/door/a%20b",
+      "POST /v1/fraud/check",
+      "GET /v1/fraud/signals?userId=u1&code=fraud_ip_tor&since=2026-12-01T00%3A00%3A00Z&limit=20",
+      "GET /v1/fraud/users/u%2F1",
+    ]);
+    assert.deepEqual(calls[1]!.body, { latitude: 1, longitude: 2, ip: "2001:db8::1" });
+    assert.ok((await call("list_fraud_signals", { limit: 101 })).isError, "100 at most");
+  });
+
+  test("datasets: one or all, create, update, delete, columns", async () => {
+    const { call, calls } = await connect("sk_live_x", { respond: (c) => ({ status: c.method === "DELETE" && !c.url.pathname.includes("/columns/") ? 204 : 200, body: {} }) });
+    await call("list_datasets", { name: "stores" });
+    await call("create_dataset", { name: "stores", geometryType: "Point", columns: [{ name: "status", type: "text" }], tiles: true });
+    await call("update_dataset", { dataset: "stores", name: "shops", description: null, tiles: false });
+    const del = await call("delete_dataset", { dataset: "shops" });
+    await call("change_dataset_column", { dataset: "shops", action: "add", column: "staff", type: "integer" });
+    await call("change_dataset_column", { dataset: "shops", action: "remove", column: "staff" });
+    assert.deepEqual(calls.map(route), [
+      "GET /v1/datasets/stores",
+      "POST /v1/datasets",
+      "PATCH /v1/datasets/stores",
+      "DELETE /v1/datasets/shops",
+      "POST /v1/datasets/shops/columns",
+      "DELETE /v1/datasets/shops/columns/staff",
+    ]);
+    assert.deepEqual(calls[1]!.body, { name: "stores", geometryType: "Point", columns: [{ name: "status", type: "text" }], tiles: true });
+    assert.deepEqual(calls[2]!.body, { name: "shops", description: null, tiles: false });
+    assert.deepEqual(JSON.parse(del.text), { deleted: true });
+    assert.deepEqual(calls[4]!.body, { name: "staff", type: "integer" });
+    assert.ok((await call("change_dataset_column", { dataset: "shops", action: "add", column: "x" })).isError, "adding needs a type");
+    assert.ok((await call("create_dataset", { name: "stores", columns: [{ name: "_hidden", type: "text" }] })).isError);
+    assert.equal(calls.length, 6);
+  });
+
+  test("feature filters, properties and count become the API's query; in lists are escaped", async () => {
+    const { call, calls } = await connect("sk_live_x");
+    await call("get_features", {
+      dataset: "stores",
+      bbox: [2, 48, 3, 49],
+      filter: [
+        { column: "status", op: "in", value: ["open", "a,b", "c\\d"] },
+        { column: "opened", op: "gte", value: "2026-01-01T00:00:00Z" },
+        { column: "closed", op: "isnull" },
+        { column: "staff", op: "gt", value: 3 },
+      ],
+      properties: [],
+      count: true,
+      limit: 0,
+    });
+    const q = calls[0]!.url.searchParams;
+    assert.deepEqual(q.getAll("filter"), ["status:in:open,a\\,b,c\\\\d", "opened:gte:2026-01-01T00:00:00Z", "closed:isnull", "staff:gt:3"]);
+    assert.equal(q.get("bbox"), "2,48,3,49");
+    assert.equal(q.get("properties"), "", "an empty list asks for no properties");
+    assert.equal(q.get("count"), "true");
+    assert.equal(q.get("limit"), "0");
+    await call("get_features", { dataset: "stores", properties: ["status", "staff"] });
+    assert.equal(calls[1]!.url.search, "?properties=status%2Cstaff");
+    for (const bad of [
+      { dataset: "stores", filter: [{ column: "a", op: "isnull", value: 1 }] },
+      { dataset: "stores", filter: [{ column: "a", op: "eq" }] },
+      { dataset: "stores", filter: [{ column: "a", op: "eq", value: [1, 2] }] },
+      { dataset: "stores", filter: Array.from({ length: 11 }, () => ({ column: "a", op: "notnull" })) },
+      { dataset: "stores", id: "1", count: true },
+    ]) {
+      assert.ok((await call("get_features", bad)).isError, JSON.stringify(bad));
+    }
+    assert.equal(calls.length, 2);
+  });
+
+  test("export_dataset passes the query and stops past 2 MB", async () => {
+    const big = { type: "FeatureCollection", features: [{ type: "Feature", properties: { s: "x".repeat(2_100_000) } }] };
+    const { call, calls } = await connect("sk_live_x", { respond: (c) => ({ body: c.url.search.includes("big") ? big : { type: "FeatureCollection", features: [] } }) });
+    const small = await call("export_dataset", { dataset: "stores", filter: [{ column: "status", op: "eq", value: "open" }] });
+    assert.deepEqual(JSON.parse(small.text), { type: "FeatureCollection", features: [] });
+    assert.equal(route(calls[0]!), "GET /v1/datasets/stores/export?filter=status%3Aeq%3Aopen");
+    const r = await call("export_dataset", { dataset: "stores", filter: [{ column: "kind", op: "eq", value: "big" }] });
+    assert.ok(r.isError);
+    assert.match(r.text, /result_too_large/);
+  });
+
+  test("import_dataset_file sends the file's text as the body, its name and options in the query", async () => {
+    const { call, calls } = await connect("sk_live_x", { respond: () => ({ status: 202, body: { import: { status: "queued" } } }) });
+    const csv = "name,lon,lat\nA,2.35,48.86";
+    await call("import_dataset_file", { dataset: "stores", filename: "shops.csv", content: csv, mode: "upsert", idProperty: "name", autoColumns: true });
+    assert.equal(route(calls[0]!), "POST /v1/datasets/stores/import?filename=shops.csv&mode=upsert&idProperty=name&autoColumns=true");
+    assert.equal(calls[0]!.body, csv);
+    assert.equal(calls[0]!.headers["Content-Type"], "application/octet-stream");
+    await call("get_dataset_imports", { dataset: "stores" });
+    await call("get_dataset_imports", { dataset: "stores", id: "cf205015-0621-40ef-b350-d2dffa8386ce" });
+    assert.deepEqual(calls.slice(1).map(route), ["GET /v1/datasets/stores/imports", "GET /v1/datasets/stores/imports/cf205015-0621-40ef-b350-d2dffa8386ce"]);
+    for (const filename of ["shops.gpkg", "shops", "../x.csv"]) {
+      assert.ok((await call("import_dataset_file", { dataset: "stores", filename, content: "x" })).isError, filename);
+    }
+    assert.equal(calls.length, 3);
+  });
+
+  test("patch_features: one patch by its own route, more in a batch", async () => {
+    const { call, calls } = await connect("sk_live_x");
+    await call("patch_features", { dataset: "stores", patches: [{ id: "store-17", properties: { status: "closed", opened: null } }] });
+    const two = [{ id: 1, geometry: { type: "Point", coordinates: [0, 0] } }, { id: "b", properties: { status: "open" } }];
+    await call("patch_features", { dataset: "stores", patches: two });
+    assert.deepEqual(calls.map(route), ["PATCH /v1/datasets/stores/features/store-17", "POST /v1/datasets/stores/features"]);
+    assert.deepEqual(calls[0]!.body, { properties: { status: "closed", opened: null } });
+    assert.deepEqual(calls[1]!.body, { patch: two });
+  });
+
+  test("tilesets and georeferenced maps: paths and bodies", async () => {
+    const { call, calls } = await connect("sk_live_x", { respond: (c) => ({ status: c.method === "DELETE" ? 204 : 200, body: {} }) });
+    const layers = [{ dataset: "stores", properties: ["status"], derivedPoints: ["centroid"] }];
+    await call("list_tilesets", {});
+    await call("list_tilesets", { name: "shops" });
+    await call("create_tileset", { name: "shops", maxZoom: 16, layers });
+    await call("update_tileset", { name: "shops", attribution: null, layers });
+    await call("deploy_tileset", { name: "shops" });
+    await call("delete_tileset", { name: "shops" });
+    await call("list_georef_maps", {});
+    await call("list_georef_maps", { id: "m1" });
+    const gcps = [{ id: "a", pixel: [10, 20], lngLat: [-9.13, 38.7] }];
+    await call("update_georef_map", { id: "m1", gcps, transform: "polynomial1", cropPixels: null });
+    await call("publish_georef_map", { id: "m1" });
+    await call("delete_georef_map", { id: "m1" });
+    assert.deepEqual(calls.map(route), [
+      "GET /v1/tilesets",
+      "GET /v1/tilesets/shops",
+      "POST /v1/tilesets",
+      "PATCH /v1/tilesets/shops",
+      "POST /v1/tilesets/shops/deploy",
+      "DELETE /v1/tilesets/shops",
+      "GET /v1/georef/maps",
+      "GET /v1/georef/maps/m1",
+      "PATCH /v1/georef/maps/m1",
+      "POST /v1/georef/maps/m1/publish",
+      "DELETE /v1/georef/maps/m1",
+    ]);
+    assert.deepEqual(calls[2]!.body, { name: "shops", maxZoom: 16, layers });
+    assert.deepEqual(calls[3]!.body, { attribution: null, layers });
+    assert.deepEqual(calls[8]!.body, { gcps, transform: "polynomial1", cropPixels: null });
+    assert.ok((await call("create_tileset", { name: "Shops", layers })).isError, "names are lowercase");
+    assert.ok((await call("create_tileset", { name: "shops", layers: [] })).isError, "at least one layer");
+    assert.ok((await call("update_georef_map", { id: "m1", gcps: [{ id: "a", pixel: [-1, 0], lngLat: [0, 0] }] })).isError);
+    assert.equal(calls.length, 11);
+  });
+
+  test("the new tools refuse . and .. in paths before any request", async () => {
+    const { call, calls } = await connect("sk_live_x");
+    for (const dot of [".", ".."]) {
+      for (const [name, args] of [
+        ["get_beacon", { tag: "door", externalId: dot }],
+        ["get_fraud_user", { userId: dot }],
+        ["skip_trip_stop", { id: dot, index: 0 }],
+        ["refresh_isochrones", { tag: "zone", externalId: dot }],
+        ["patch_features", { dataset: "stores", patches: [{ id: dot }] }],
+        ["list_georef_maps", { id: dot }],
+        ["update_georef_map", { id: dot, name: "x" }],
+        ["publish_georef_map", { id: dot }],
+        ["delete_georef_map", { id: dot }],
+      ] as [string, Record<string, unknown>][]) {
+        assert.ok((await call(name, args)).isError, `${name} ${JSON.stringify(args)}`);
+      }
+    }
+    assert.equal(calls.length, 0);
   });
 });
 
