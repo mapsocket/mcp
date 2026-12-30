@@ -4,7 +4,7 @@ import type { jsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/t
 import { ApiError, MapSocketClient } from "./client.ts";
 import { type ToolDef, availableTools } from "./tools.ts";
 
-export const VERSION = "0.3.0";
+export const VERSION = "0.4.0";
 
 export interface ServerOptions {
   client: MapSocketClient;

@@ -3,7 +3,7 @@
   "name": "com.mapsocket/mapsocket",
   "title": "MapSocket",
   "description": "Geofences, trips, events, places, elevation, hosted datasets and tilesets for one MapSocket project.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "repository": { "url": "https://github.com/mapsocket/mcp", "source": "github" },
   "websiteUrl": "https://mapsocket.com/services/mcp/",
   "remotes": [{ "type": "streamable-http", "url": "https://mcp.mapsocket.com/mcp" }],
@@ -11,7 +11,7 @@
     {
       "registryType": "npm",
       "identifier": "@mapsocket/mcp",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "transport": { "type": "stdio" },
       "environmentVariables": [
         { "name": "MAPSOCKET_API_KEY", "description": "MapSocket project API key (sk_… or pk_…)", "isRequired": true, "isSecret": true },
