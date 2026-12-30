@@ -1,6 +1,6 @@
 {
   "name": "@mapsocket/mcp",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "mcpName": "com.mapsocket/mapsocket",
   "description": "MCP server for MapSocket: geofences, tracking, trips, events, places, beacons, fraud checks, hosted datasets, tilesets and georeferenced maps for AI assistants.",
   "license": "MIT",

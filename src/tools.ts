@@ -116,6 +116,7 @@ const hostedLayer = z.object({
     .describe("Polygon datasets only: extra point layers, {dataset}_centroids and {dataset}_labels"),
 });
 const tilesetPath = (name: string, suffix = "") => `/v1/tilesets/${seg(name)}${suffix}`;
+const buildId = z.string().min(1).max(64).describe("A build's id, from list_tileset_builds or the tileset's build");
 
 // Georeferenced maps (routes/georef.rs, lib/georef_fit.rs UPDATE_GEOREF_INPUT).
 const georefId = z.string().min(1).max(64).describe("The map's id");
@@ -1057,7 +1058,8 @@ export const tools: ToolDef[] = [
     name: "list_tilesets",
     title: "List hosted tilesets",
     description:
-      "The project's tilesets over hosted datasets, oldest first, or one by name: layers, zooms, status, and the TileJSON and tile URLs (they take a publishable key). Tilesets over your own database are managed in the dashboard and aren't listed.",
+      "The project's tilesets over hosted datasets, oldest first, or one by name: layers, zooms, status, and the TileJSON and tile URLs (they take a publishable key). " +
+      "With pre-built tiles, tilesMode is built, build is the open or last build, and builtAt and builtBytes describe the file served. Tilesets over your own database are managed in the dashboard and aren't listed.",
     access: "secret",
     writes: false,
     annotations: read,
@@ -1087,7 +1089,8 @@ export const tools: ToolDef[] = [
     name: "update_tileset",
     title: "Change a hosted tileset",
     description:
-      "Change a tileset's zooms, layers (the whole list), attribution or description. New layers restart it; if that can't happen yet the change is saved and the answer is 503 worker_unavailable (deploy_tileset retries).",
+      "Change a tileset's zooms, layers (the whole list), attribution or description. New layers restart it; if that can't happen yet the change is saved and the answer is 503 worker_unavailable (deploy_tileset retries). " +
+      "tiles: built turns pre-built tiles on (the whole tileset built into a file and served from it, still following every write; on demand until the first build is in), within the plan's built tilesets (402 plan_limit, and nothing in the call is saved); on_demand turns them off.",
     access: "secret",
     writes: true,
     annotations: idempotentWrite,
@@ -1098,6 +1101,10 @@ export const tools: ToolDef[] = [
       layers: z.array(hostedLayer).min(1).max(20).optional(),
       attribution: z.string().max(500).nullable().optional().describe("null clears it"),
       description: z.string().max(500).nullable().optional().describe("null clears it"),
+      tiles: z
+        .enum(["built", "on_demand"])
+        .optional()
+        .describe("built: pre-built tiles on (counts against the plan's built tilesets); on_demand: off, open builds canceled"),
     },
     run: (api, { name, ...body }) => api.request("PATCH", tilesetPath(name), { body }),
   },
@@ -1120,6 +1127,39 @@ export const tools: ToolDef[] = [
     annotations: idempotentWrite,
     input: { name: tilesetName },
     run: async (api, a) => (await api.request("DELETE", tilesetPath(a.name))) ?? { deleted: true },
+  },
+  {
+    name: "build_tileset",
+    title: "Build a tileset's pre-built tiles now",
+    description:
+      "Build a tileset with pre-built tiles on (update_tileset tiles: built) again now. Returns the build queued, or the open one if there is one. A build counts against the plan's builds a month once it starts. " +
+      "Errors: 400 not_built (pre-built tiles off), 409 not_running (paused or failed: deploy_tileset first), 402 plan_limit, 429 build_backoff after two failed builds in a row (it says when to try again).",
+    access: "secret",
+    writes: true,
+    annotations: write,
+    input: { name: tilesetName },
+    run: (api, a) => api.request("POST", tilesetPath(a.name, "/build")),
+  },
+  {
+    name: "list_tileset_builds",
+    title: "List a tileset's builds",
+    description:
+      "A tileset's last 20 builds, newest first: reason (first, manual, definition, stale, compact), status (queued, running, built, swapping, done, failed, canceled), rows, tiles, bytes, error and times.",
+    access: "secret",
+    writes: false,
+    annotations: read,
+    input: { name: tilesetName },
+    run: (api, a) => api.request("GET", tilesetPath(a.name, "/builds")),
+  },
+  {
+    name: "cancel_tileset_build",
+    title: "Cancel a tileset build",
+    description: "Cancel an open build of a tileset. A build that already ended is returned as it is; the tileset keeps serving what it served.",
+    access: "secret",
+    writes: true,
+    annotations: idempotentWrite,
+    input: { name: tilesetName, buildId },
+    run: (api, a) => api.request("DELETE", tilesetPath(a.name, `/builds/${seg(a.buildId)}`)),
   },
 
   /* ---- georeferenced maps ---- */

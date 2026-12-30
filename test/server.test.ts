@@ -62,14 +62,15 @@ describe("tool list", () => {
       "get_elevation_profile", "get_tilejson", "list_geofences", "get_geofence", "list_geofence_users", "list_users",
       "search_users", "get_user", "list_events", "get_event", "list_trips", "get_trip", "list_places", "list_beacons",
       "get_beacon", "list_datasets", "get_features", "export_dataset", "get_dataset_imports", "check_fraud",
-      "list_fraud_signals", "get_fraud_user", "list_tilesets", "list_georef_maps",
+      "list_fraud_signals", "get_fraud_user", "list_tilesets", "list_tileset_builds", "list_georef_maps",
     ];
     const writes = [
       "track_location", "create_trip", "update_trip", "upsert_geofence", "import_geofences", "delete_geofence",
       "refresh_isochrones", "delete_user", "verify_event", "delete_event", "skip_trip_stop", "delete_trip", "upsert_place",
       "delete_place", "upsert_beacon", "delete_beacon", "create_dataset", "update_dataset", "delete_dataset",
       "change_dataset_column", "import_dataset_file", "upsert_features", "patch_features", "delete_features",
-      "block_users", "unblock_users", "create_tileset", "update_tileset", "deploy_tileset", "delete_tileset",
+      "block_users", "unblock_users", "create_tileset", "update_tileset", "deploy_tileset", "delete_tileset", "build_tileset",
+      "cancel_tileset_build",
       "update_georef_map", "publish_georef_map", "delete_georef_map",
     ];
     assert.deepEqual(tools.filter((t) => !t.writes).map((t) => t.name).sort(), [...reads].sort());
@@ -455,6 +456,10 @@ describe("0.3.0 tools", () => {
     await call("update_tileset", { name: "shops", attribution: null, layers });
     await call("deploy_tileset", { name: "shops" });
     await call("delete_tileset", { name: "shops" });
+    await call("update_tileset", { name: "shops", tiles: "built" });
+    await call("build_tileset", { name: "shops" });
+    await call("list_tileset_builds", { name: "shops" });
+    await call("cancel_tileset_build", { name: "shops", buildId: "b/1" });
     await call("list_georef_maps", {});
     await call("list_georef_maps", { id: "m1" });
     const gcps = [{ id: "a", pixel: [10, 20], lngLat: [-9.13, 38.7] }];
@@ -468,6 +473,10 @@ describe("0.3.0 tools", () => {
       "PATCH /v1/tilesets/shops",
       "POST /v1/tilesets/shops/deploy",
       "DELETE /v1/tilesets/shops",
+      "PATCH /v1/tilesets/shops",
+      "POST /v1/tilesets/shops/build",
+      "GET /v1/tilesets/shops/builds",
+      "DELETE /v1/tilesets/shops/builds/b%2F1",
       "GET /v1/georef/maps",
       "GET /v1/georef/maps/m1",
       "PATCH /v1/georef/maps/m1",
@@ -476,11 +485,13 @@ describe("0.3.0 tools", () => {
     ]);
     assert.deepEqual(calls[2]!.body, { name: "shops", maxZoom: 16, layers });
     assert.deepEqual(calls[3]!.body, { attribution: null, layers });
-    assert.deepEqual(calls[8]!.body, { gcps, transform: "polynomial1", cropPixels: null });
+    assert.deepEqual(calls[6]!.body, { tiles: "built" });
+    assert.deepEqual(calls[12]!.body, { gcps, transform: "polynomial1", cropPixels: null });
     assert.ok((await call("create_tileset", { name: "Shops", layers })).isError, "names are lowercase");
     assert.ok((await call("create_tileset", { name: "shops", layers: [] })).isError, "at least one layer");
     assert.ok((await call("update_georef_map", { id: "m1", gcps: [{ id: "a", pixel: [-1, 0], lngLat: [0, 0] }] })).isError);
-    assert.equal(calls.length, 11);
+    assert.ok((await call("update_tileset", { name: "shops", tiles: "always" })).isError, "tiles is built or on_demand");
+    assert.equal(calls.length, 15);
   });
 
   test("the new tools refuse . and .. in paths before any request", async () => {
@@ -496,6 +507,7 @@ describe("0.3.0 tools", () => {
         ["update_georef_map", { id: dot, name: "x" }],
         ["publish_georef_map", { id: dot }],
         ["delete_georef_map", { id: dot }],
+        ["cancel_tileset_build", { name: "shops", buildId: dot }],
       ] as [string, Record<string, unknown>][]) {
         assert.ok((await call(name, args)).isError, `${name} ${JSON.stringify(args)}`);
       }

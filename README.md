@@ -81,8 +81,8 @@ overwrite, cancel, block or delete, or send webhooks), so clients can ask before
 |---|---|
 | any key, read-only | `get_location_context`, `check_points`, `check_geofence`, `search_geofences`, `search_places`, `get_elevation`, `get_elevation_profile`, `get_tilejson` |
 | any key, writes | `track_location`, `create_trip`, `update_trip`: these create users and events and send the project's webhooks |
-| secret key, read-only | `list_geofences`, `get_geofence`, `list_geofence_users`, `list_users`, `search_users`, `get_user`, `list_events`, `get_event`, `list_trips`, `get_trip`, `list_places`, `list_beacons`, `get_beacon`, `check_fraud`, `list_fraud_signals`, `get_fraud_user`, `list_datasets`, `get_features`, `export_dataset`, `get_dataset_imports`, `list_tilesets`, `list_georef_maps` |
-| secret key, writes | `upsert_geofence`, `import_geofences`, `refresh_isochrones`, `verify_event`, `skip_trip_stop`, `upsert_place`, `upsert_beacon`, `block_users`, `unblock_users`, `create_dataset`, `update_dataset`, `change_dataset_column`, `import_dataset_file`, `upsert_features`, `patch_features`, `create_tileset`, `update_tileset`, `deploy_tileset`, `update_georef_map`, `publish_georef_map` |
+| secret key, read-only | `list_geofences`, `get_geofence`, `list_geofence_users`, `list_users`, `search_users`, `get_user`, `list_events`, `get_event`, `list_trips`, `get_trip`, `list_places`, `list_beacons`, `get_beacon`, `check_fraud`, `list_fraud_signals`, `get_fraud_user`, `list_datasets`, `get_features`, `export_dataset`, `get_dataset_imports`, `list_tilesets`, `list_tileset_builds`, `list_georef_maps` |
+| secret key, writes | `upsert_geofence`, `import_geofences`, `refresh_isochrones`, `verify_event`, `skip_trip_stop`, `upsert_place`, `upsert_beacon`, `block_users`, `unblock_users`, `create_dataset`, `update_dataset`, `change_dataset_column`, `import_dataset_file`, `upsert_features`, `patch_features`, `create_tileset`, `update_tileset`, `deploy_tileset`, `build_tileset`, `cancel_tileset_build`, `update_georef_map`, `publish_georef_map` |
 | secret key, deletes | `delete_geofence`, `delete_user`, `delete_event`, `delete_trip`, `delete_place`, `delete_beacon`, `delete_dataset`, `delete_features`, `delete_tileset`, `delete_georef_map` |
 
 With a publishable key, only that key's tools are listed, without the inputs only a secret key may send (`create_trip`'s
@@ -102,6 +102,11 @@ Some things to ask:
 - "Make a tileset of the stores and depots datasets, with stores from zoom 10."
 
 ## Changes
+
+### 0.4.0
+- New tools for pre-built tiles: `build_tileset`, `list_tileset_builds` and `cancel_tileset_build`; `update_tileset`
+  takes `tiles` (`built` or `on_demand`), and `list_tilesets` describes `tilesMode`, `build`, `builtAt` and
+  `builtBytes`.
 
 ### 0.3.0
 - New tools: `get_elevation_profile`, `refresh_isochrones`, `skip_trip_stop`, `get_beacon`, `check_fraud`,
